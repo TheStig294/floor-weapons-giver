@@ -1,25 +1,16 @@
 if engine.ActiveGamemode() ~= "terrortown" then return end
 local modActiveCvar = CreateConVar("ttt_floor_weapons_giver", "1", nil, "Whether this mod is active or not", 0, 1)
-
-local defaultGunReplace = CreateConVar("ttt_floor_weapons_replace_default_guns", "1", {FCVAR_NOTIFY}, "Whether default floor weapons are automatically replaced by random weapons of the same ammo type", 0, 1)
-
-local giverCvar = CreateConVar("ttt_floor_weapons_giver_active", "1", {FCVAR_NOTIFY}, "Whether to give weapons to players at the start of a round", 0, 1)
-
-local giveDelayCvar = CreateConVar("ttt_floor_weapons_giver_delay", "0.2", {FCVAR_NOTIFY}, "Seconds after a round starts until floor weapons are given to players that don't have one", 0.2)
-
-local giveAmmoCvar = CreateConVar("ttt_floor_weapons_giver_ammo", "2", {FCVAR_NOTIFY}, "When weapons are directly given to players, how many boxes of ammo are given alongside", 0)
-
-local spawnCvar = CreateConVar("ttt_floor_weapons_spawner_active", "1", {FCVAR_NOTIFY}, "If a map has few or no guns, whether floor weapons are automatically spawned on the ground", 0, 1)
-
-local spawnDelayCvar = CreateConVar("ttt_floor_weapons_spawner_delay", "0.2", {FCVAR_NOTIFY}, "Seconds after everyone respawns for the next round, weapons are spawned on the ground", 0.2)
-
-local ammoSpawnCvar = CreateConVar("ttt_floor_weapons_spawner_ammo", "2", {FCVAR_NOTIFY}, "How many boxes of ammo are spawned with a gun on the ground", 0)
-
-local gunSpawnCvar = CreateConVar("ttt_floor_weapons_spawner_guns", "6", {FCVAR_NOTIFY}, "How many guns are spawned on the ground per alive player, if the limit is never reached", 0)
-
-local entityLimitCvar = CreateConVar("ttt_floor_weapons_spawner_limit", "300", {FCVAR_NOTIFY}, "How many weapons and ammo boxes can be on the map before guns and ammo stop being spawned, this includes existing guns and ammo already on the map", 0)
-
-local spawnNearCvar = CreateConVar("ttt_floor_weapons_spawner_near", "4", {FCVAR_NOTIFY}, "Number of guns to spawn near players that have no guns near them, this ignores the ttt_floor_weapons_spawner_guns limit", 0, 4)
+local defaultGunReplace = CreateConVar("ttt_floor_weapons_replace_default_guns", "1", FCVAR_NOTIFY, "Whether default floor weapons are automatically replaced by random weapons of the same ammo type", 0, 1)
+local giverCvar = CreateConVar("ttt_floor_weapons_giver_active", "1", FCVAR_NOTIFY, "Whether to give weapons to players at the start of a round", 0, 1)
+local giveDelayCvar = CreateConVar("ttt_floor_weapons_giver_delay", "0.2", FCVAR_NOTIFY, "Seconds after a round starts until floor weapons are given to players that don't have one", 0.2)
+local giveAmmoCvar = CreateConVar("ttt_floor_weapons_giver_ammo", "2", FCVAR_NOTIFY, "When weapons are directly given to players, how many boxes of ammo are given alongside", 0)
+local spawnCvar = CreateConVar("ttt_floor_weapons_spawner_active", "1", FCVAR_NOTIFY, "If a map has few or no guns, whether floor weapons are automatically spawned on the ground", 0, 1)
+local spawnDelayCvar = CreateConVar("ttt_floor_weapons_spawner_delay", "0.2", FCVAR_NOTIFY, "Seconds after everyone respawns for the next round, weapons are spawned on the ground", 0.2)
+local ammoSpawnCvar = CreateConVar("ttt_floor_weapons_spawner_ammo", "2", FCVAR_NOTIFY, "How many boxes of ammo are spawned with a gun on the ground", 0)
+local gunSpawnCvar = CreateConVar("ttt_floor_weapons_spawner_guns", "6", FCVAR_NOTIFY, "How many guns are spawned on the ground per alive player, if the limit is never reached", 0)
+local entityLimitCvar = CreateConVar("ttt_floor_weapons_spawner_limit", "300", FCVAR_NOTIFY, "How many weapons and ammo boxes can be on the map before guns and ammo stop being spawned, this includes existing guns and ammo already on the map", 0)
+local spawnNearCvar = CreateConVar("ttt_floor_weapons_spawner_near", "4", FCVAR_NOTIFY, "Number of guns to spawn near players that have no guns near them, this ignores the ttt_floor_weapons_spawner_guns limit", 0, 4)
+local grenadeChanceCvar = CreateConVar("ttt_floor_weapons_spawner_grenade_chance", "0.33", FCVAR_NOTIFY, "Percent chance of spawning a grenade when adding additional guns to a map", 0)
 
 -- Gives ammo to a player's gun equivalent to ammo boxes, without going over TTT's reserve ammo limits
 local function DirectGiveAmmoBoxes(ply, className, boxNumber)
@@ -49,7 +40,7 @@ local function PlaceAmmo(ammoEnt, pos, count)
     if entityCount >= entityLimitCvar:GetInt() then return end
 
     -- Spawn as much ammo boxes per gun as set in the convar
-    for i = 1, count do
+    for _ = 1, count do
         local ammo = ents.Create(ammoEnt)
 
         if IsValid(ammo) then
@@ -85,6 +76,8 @@ local defaultGuns = {"weapon_zm_sledge", "weapon_zm_shotgun", "weapon_zm_rifle",
 local firstRound = true
 local autoSpawnPistols = {}
 local autoSpawnHeavyWeps = {}
+local autoSpawnGrenadeWeps = {}
+local autoSpawnPistolAndHeavyWeps = {}
 local ammoGuns = {}
 ammoGuns.item_ammo_357_ttt = {}
 ammoGuns.item_ammo_pistol_ttt = {}
@@ -99,23 +92,39 @@ local gunCount = 0
 local ammoGunRatio = 1
 local floorWeaponPositions = {}
 
+local function PlaceRandomWeapon(pos)
+    local swep
+
+    if math.random() < grenadeChanceCvar:GetFloat() then
+        swep = autoSpawnGrenadeWeps[math.random(#autoSpawnGrenadeWeps)]
+    else
+        swep = autoSpawnPistolAndHeavyWeps[math.random(#autoSpawnPistolAndHeavyWeps)]
+    end
+
+    PlaceWeapon(swep, pos)
+end
+
 hook.Add("TTTPrepareRound", "FWGGetSpawnPoints", function()
     timer.Simple(0.1, function()
         -- Only runs once a map at the start of the first round
         if firstRound then
             -- Getting the list of all spawnable weapons
-            for k, v in pairs(weapons.GetList()) do
-                if v and v.AutoSpawnable and (not WEPS.IsEquipment(v)) then
-                    table.insert(floorWeapons, v)
+            for _, wep in ipairs(weapons.GetList()) do
+                if wep and wep.AutoSpawnable and (not WEPS.IsEquipment(wep)) then
+                    table.insert(floorWeapons, wep)
                 end
             end
 
             -- Getting the lists of specific types of weapons
-            for i, swep in ipairs(floorWeapons) do
+            for _, swep in ipairs(floorWeapons) do
                 if swep.Kind == WEAPON_PISTOL then
                     table.insert(autoSpawnPistols, swep)
+                    table.insert(autoSpawnPistolAndHeavyWeps, swep)
                 elseif swep.Kind == WEAPON_HEAVY then
                     table.insert(autoSpawnHeavyWeps, swep)
+                    table.insert(autoSpawnPistolAndHeavyWeps, swep)
+                elseif swep.Kind == WEAPON_NADE then
+                    table.insert(autoSpawnGrenadeWeps, swep)
                 end
 
                 if not swep.AmmoEnt then
@@ -134,7 +143,7 @@ hook.Add("TTTPrepareRound", "FWGGetSpawnPoints", function()
             end
 
             -- Getting the number of weapons and ammo the map already has
-            for _, ent in ipairs(ents.GetAll()) do
+            for _, ent in ents.Iterator() do
                 if ent.AutoSpawnable then
                     mapEntityCount = mapEntityCount + 1
                     floorWeaponPositions[ent:GetPos()] = ent.AmmoEnt
@@ -159,7 +168,7 @@ hook.Add("TTTPrepareRound", "FWGGetSpawnPoints", function()
 
         -- Replacing all default guns with random ones if enabled
         if modActiveCvar:GetBool() and defaultGunReplace:GetBool() then
-            for _, ent in ipairs(ents.GetAll()) do
+            for _, ent in ents.Iterator() do
                 -- Don't replace guns players have already picked up (i.e. guns that have a parent)
                 if not ent.AutoSpawnable or IsValid(ent:GetParent()) then continue end
                 local class = ent:GetClass()
@@ -212,7 +221,7 @@ hook.Add("TTTPrepareRound", "FWGGetSpawnPoints", function()
 
     -- Get the positions of players from round prep to begin to find potential gun spawn points inside the map
     timer.Create("FWGGetSpawnPoints", 1, 0, function()
-        for _, ply in ipairs(player.GetAll()) do
+        for _, ply in player.Iterator() do
             local pos = ply:GetPos()
 
             if ply:Alive() and not ply:IsSpec() and ply:OnGround() then
@@ -239,7 +248,7 @@ hook.Add("TTTPrepareRound", "FWGGetSpawnPoints", function()
         local nearPlayerGunsCount = spawnNearCvar:GetInt()
 
         -- Checking for players that are not nearby a gun
-        for _, ply in ipairs(player.GetAll()) do
+        for _, ply in player.Iterator() do
             if ply:Alive() and not ply:IsSpec() then
                 alivePlayerCount = alivePlayerCount + 1
 
@@ -271,7 +280,7 @@ hook.Add("TTTPrepareRound", "FWGGetSpawnPoints", function()
                 local plyPos = ply:GetPos()
 
                 for i = 1, nearPlayerGunsCount do
-                    PlaceWeapon(floorWeapons[math.random(#floorWeapons)], plyPos + offsets[i])
+                    PlaceRandomWeapon(plyPos + offsets[i])
                 end
             end
         end
@@ -283,7 +292,7 @@ hook.Add("TTTPrepareRound", "FWGGetSpawnPoints", function()
         -- Spawn guns!
         for pos, _ in RandomPairs(spawnPoints) do
             if spawnCount >= spawnCap or entityCount >= entityLimit then return end
-            PlaceWeapon(floorWeapons[math.random(#floorWeapons)], pos)
+            PlaceRandomWeapon(pos)
             spawnCount = spawnCount + 1
         end
     end)
@@ -296,16 +305,19 @@ hook.Add("TTTBeginRound", "FWGGiveWeapons", function()
     timer.Create("FWGGiveWeapons", giveDelayCvar:GetFloat(), 1, function()
         if not modActiveCvar:GetBool() or not giverCvar:GetBool() or (Randomat and isfunction(Randomat.IsEventActive) and Randomat:IsEventActive("murder")) then return end
 
-        for i, ply in ipairs(player.GetAll()) do
+        for _, ply in player.Iterator() do
             local hasPistol = false
             local hasHeavy = false
+            local hasGrenade = false
             local boxNumber = giveAmmoCvar:GetInt()
 
-            for j, wep in ipairs(ply:GetWeapons()) do
+            for _, wep in ipairs(ply:GetWeapons()) do
                 if wep.Kind == WEAPON_PISTOL then
                     hasPistol = true
                 elseif wep.Kind == WEAPON_HEAVY then
                     hasHeavy = true
+                elseif wep.Kind == WEAPON_NADE then
+                    hasGrenade = true
                 end
             end
 
@@ -319,6 +331,11 @@ hook.Add("TTTBeginRound", "FWGGiveWeapons", function()
                 local randWepHeavy = autoSpawnHeavyWeps[math.random(#autoSpawnHeavyWeps)]
                 ply:Give(randWepHeavy.ClassName)
                 DirectGiveAmmoBoxes(ply, randWepHeavy.ClassName, boxNumber)
+            end
+
+            if not hasGrenade then
+                local randWepGrenade = autoSpawnGrenadeWeps[math.random(#autoSpawnGrenadeWeps)]
+                ply:Give(randWepGrenade.ClassName)
             end
         end
     end)
